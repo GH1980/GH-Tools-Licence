@@ -24,7 +24,7 @@ jobs:
     env:
       WARN_DAYS: "10"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Days left on the signed roster
         shell: python3 {0}
         run: |
