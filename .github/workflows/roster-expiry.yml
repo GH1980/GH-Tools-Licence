@@ -1,0 +1,60 @@
+name: Roster expiry
+
+# GH-Tools refuses every user once licence.json's notAfter has passed (the roster is
+# re-signed with the Licence Manager, normally once a month). This run fails - and
+# GitHub emails about it - while fewer than WARN_DAYS days are left, so a missed
+# renewal is noticed before colleagues' GH-Tools stop. GitHub only runs the schedule
+# on the default branch. Nothing here signs or changes the roster.
+on:
+  schedule:
+    - cron: "17 7 * * *"  # daily, 07:17 UTC
+  push:
+    paths:
+      - licence.json
+      - .github/workflows/roster-expiry.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      WARN_DAYS: "10"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Days left on the signed roster
+        shell: python3 {0}
+        run: |
+          import base64, datetime, json, os, re
+
+          utc = datetime.timezone.utc
+          warn = float(os.environ.get("WARN_DAYS") or 10)
+          with open("licence.json", encoding="utf-8") as f:
+              payload = json.loads(base64.b64decode(json.load(f)["payload"]))
+
+          def when(text):
+              # .NET writes 7 fraction digits; Python reads at most 6
+              text = re.sub(r"(\.\d{6})\d+", r"\1", text.strip()).replace("Z", "+00:00")
+              return datetime.datetime.fromisoformat(text).astimezone(utc)
+
+          not_after = when(payload["notAfter"])
+          left = (not_after - datetime.datetime.now(utc)).total_seconds() / 86400
+          line = "Licence roster signed {0}, valid until {1:%Y-%m-%d %H:%M} UTC: {2:.1f} days left ({3} entries)".format(
+              (payload.get("issuedAt") or "?")[:10], not_after, left, len(payload.get("entries") or []))
+          print(line)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as f:
+                  f.write(line + "\n")
+          if left <= 0:
+              print("::error title=Licence roster expired::GH-Tools refuses every user until a new roster "
+                    "is signed and published with the Licence Manager.")
+              raise SystemExit(1)
+          if left < warn:
+              print("::error title=Licence roster expires in {0:.0f} days::Sign and publish a new roster with the "
+                    "Licence Manager before {1:%Y-%m-%d %H:%M} UTC - after that GH-Tools refuses every user."
+                    .format(left, not_after))
+              raise SystemExit(1)
